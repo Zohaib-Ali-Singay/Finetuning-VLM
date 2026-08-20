@@ -10,7 +10,15 @@ Run:
 """
 
 import argparse
+import os
 from pathlib import Path
+
+# Fix for proxy issues with Gradio
+os.environ["NO_PROXY"] = "localhost,127.0.0.1,0.0.0.0,::1"
+os.environ["no_proxy"] = "localhost,127.0.0.1,0.0.0.0,::1"
+
+# Force decord again since we monkey-patched qwen-vl-utils to strip the problematic 'file:///' prefix on Windows
+os.environ["FORCE_QWENVL_VIDEO_READER"] = "decord"
 
 import gradio as gr
 import torch
@@ -19,6 +27,7 @@ from qwen_vl_utils import process_vision_info
 from transformers import AutoProcessor, Qwen2_5_VLForConditionalGeneration
 
 from config.training_config import MODEL_NAME, MAX_FRAMES, MAX_PIXELS, FPS, CHECKPOINT_DIR
+from data.dataset import INSTRUCTION
 
 DEVICE = "cuda:0" if torch.cuda.is_available() else "cpu"
 DTYPE = torch.float16 if torch.cuda.is_available() else torch.float32
@@ -116,7 +125,6 @@ body, .gradio-container {
   resize: vertical !important;
   font-family: inherit !important;
 }
-.feedback label { display: none !important; }
 
 .app-footer {
   text-align: center;
@@ -159,7 +167,9 @@ from pathlib import Path
 def generate_feedback(video_path: str) -> str:
     global model, processor
 
+    print("  [DEBUG] Starting generate_feedback")
     video_uri = Path(video_path).resolve().as_uri()
+    print(f"  [DEBUG] Video URI: {video_uri}")
 
     messages = [
         {
@@ -170,23 +180,26 @@ def generate_feedback(video_path: str) -> str:
                     "video": video_uri,
                     "fps": FPS,
                     "max_pixels": MAX_PIXELS,
+                    "min_pixels": min(MAX_PIXELS, 3136),
                 },
                 {
                     "type": "text",
-                    "text": (
-                        "Watch this exercise video carefully and provide detailed professional feedback. "
-                        "Start by stating whether the form is GOOD or BAD. Then explain your reasoning "
-                        "with specific biomechanical observations. Finish with concrete, actionable "
-                        "improvement tips the athlete can apply immediately."
-                    ),
+                    "text": INSTRUCTION,
                 },
             ],
         }
     ]
 
+    print("  [DEBUG] Applying chat template...")
     text = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+    print("  [DEBUG] Processing vision info...")
     image_inputs, video_inputs, video_kwargs = process_vision_info(messages, return_video_kwargs=True)
 
+    if video_kwargs and "fps" in video_kwargs and isinstance(video_kwargs["fps"], list):
+        # Qwen2.5-VL processor expects a single float/int for fps, not a list.
+        video_kwargs["fps"] = video_kwargs["fps"][0] if video_kwargs["fps"] else 1.0
+
+    print("  [DEBUG] Running processor...")
     inputs = processor(
         text=[text],
         images=image_inputs,
@@ -196,6 +209,7 @@ def generate_feedback(video_path: str) -> str:
         **video_kwargs,
     ).to(DEVICE)
 
+    print("  [DEBUG] Entering generation phase...")
     with torch.no_grad():
         if DEVICE.startswith("cuda"):
             with torch.amp.autocast("cuda"):
@@ -213,19 +227,25 @@ def generate_feedback(video_path: str) -> str:
                 repetition_penalty=1.1,
             )
 
+    print("  [DEBUG] Decoding generated text...")
     generated = output_ids[:, inputs["input_ids"].shape[1]:]
-    return processor.batch_decode(generated, skip_special_tokens=True)[0].strip()
+    result = processor.batch_decode(generated, skip_special_tokens=True)[0].strip()
+    print("  [DEBUG] Inference complete.")
+    return result
 
 
 def run_inference(video_file):
+    print(f"  [DEBUG] run_inference called with: {video_file}")
     if video_file is None:
-        return gr.update(value="Please upload a video first."), gr.update(value="", visible=False)
+        return "Please upload a video first.", gr.update(value="", visible=False)
 
     try:
         feedback = generate_feedback(video_file)
     except Exception as exc:
-        return gr.update(value=f"Error during inference:\n{exc}"), gr.update(value="", visible=False)
+        print(f"  [ERROR] Exception in generate_feedback: {exc}")
+        return f"Error during inference:\n{exc}", gr.update(value="", visible=False)
 
+    print(f"  [DEBUG] Returning feedback: {len(feedback)} chars")
     lower = feedback.lower()
     first_80 = lower[:80]
     if "bad" in first_80:
@@ -235,7 +255,7 @@ def run_inference(video_file):
     else:
         badge = ""
 
-    return gr.update(value=feedback), gr.update(value=badge, visible=True)
+    return feedback, gr.update(value=badge, visible=True)
 
 
 def build_ui():
@@ -266,7 +286,7 @@ def build_ui():
                 gr.HTML('<div class="sec-label">Feedback</div>')
                 verdict = gr.HTML(value="", elem_classes="verdict", visible=True)
                 fbk = gr.Textbox(
-                    label="",
+                    show_label=False,
                     placeholder="Feedback will appear here after analysis…",
                     lines=11,
                     max_lines=26,
@@ -298,6 +318,7 @@ if __name__ == "__main__":
 
     model, processor = build_model(use_checkpoint=not args.base_only)
     demo = build_ui()
+    demo.queue()
     demo.launch(
         server_name="0.0.0.0",
         server_port=args.port,

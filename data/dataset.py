@@ -17,7 +17,7 @@ from torch.utils.data import Dataset
 import torchvision.transforms.functional as TF
 
 from config.training_config import (
-    FPS, MAX_FRAMES, CAPTIONS_DIR, VALID_CAPTIONS_INDEX
+    FPS, MAX_FRAMES, MAX_PIXELS, CAPTIONS_DIR, VALID_CAPTIONS_INDEX
 )
 
 from decord import VideoReader, cpu
@@ -116,7 +116,7 @@ class ExerciseFeedbackDataset(Dataset):
                             "type":       "video",
                             "video":      video_path,
                             "fps":        FPS,
-                            "max_pixels": 360 * 420,
+                            "max_pixels": MAX_PIXELS,
                         },
                         {"type": "text", "text": INSTRUCTION},
                     ],

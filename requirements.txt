@@ -15,3 +15,6 @@ rouge-score>=0.1.2
 
 # Utilities
 Pillow>=10.0.0
+
+# python generate_predictions.py --limit 50
+# python score.py --refs metrics/refs.json --preds metrics/preds.json

@@ -2,7 +2,7 @@
 training/model_setup.py
 ────────────────────────
 Loads Qwen2.5-VL-7B in 4-bit (QLoRA) and attaches LoRA adapters.
-Also unfreezes the top 4 vision encoder layers for domain adaptation.
+Also unfreezes the last vision encoder layer for domain adaptation.
 """
 
 import torch
@@ -54,21 +54,18 @@ def load_model_and_processor():
     )
     model = get_peft_model(model, lora_cfg)
 
-    # ── Unfreeze top-4 vision encoder layers ──────────────────
-    _unfreeze_vision_top4(model)
-
     model.print_trainable_parameters()
     return model, processor
 
 
-def _unfreeze_vision_top4(model):
-    """Unfreeze the last 4 transformer blocks of the vision encoder."""
+def _unfreeze_vision_last1(model):
+    """Unfreeze the last transformer block of the vision encoder."""
     try:
         vis_layers = model.base_model.model.visual.blocks
         total      = len(vis_layers)
-        for layer in vis_layers[total - 4 :]:
+        for layer in vis_layers[total - 1 :]:
             for param in layer.parameters():
                 param.requires_grad = True
-        print(f"  ✅ Unfroze top-4 vision encoder layers (of {total})")
+        print(f"  ✅ Unfroze the last vision encoder layer (of {total})")
     except AttributeError:
         print("  ⚠️  Could not locate vision encoder blocks; skipping unfreeze.")

@@ -40,6 +40,7 @@ from config.training_config import (
     RANDOM_SEED,
     BATCHES_BEFORE_COOLDOWN,
     COOLDOWN_SECONDS,
+    PATIENCE,
 )
 
 from data.dataset import load_splits, ExerciseFeedbackDataset
@@ -192,6 +193,10 @@ def train():
     # tqdm row index; every bar (epoch or cooldown) keeps its row
     tqdm_pos = 0
 
+    # ── Early-stopping state ─────────────────────────────────
+    best_val_loss    = float("inf")
+    patience_counter = 0
+
     # ── Training loop ────────────────────────────────────────
     for epoch in range(NUM_EPOCHS):
         model.train()
@@ -298,6 +303,22 @@ def train():
             ) as f:
                 json.dump(metrics, f, indent=2)
 
-            model.save_pretrained(CHECKPOINT_DIR)
-            processor.save_pretrained(CHECKPOINT_DIR)
-            tqdm.write(f"  💾  Checkpoint saved → {CHECKPOINT_DIR}\n")
+            # ── Early stopping / best-model checkpoint ─────────
+            if val_loss < best_val_loss:
+                best_val_loss    = val_loss
+                patience_counter = 0
+                model.save_pretrained(CHECKPOINT_DIR)
+                processor.save_pretrained(CHECKPOINT_DIR)
+                tqdm.write(f"  💾  Best checkpoint saved → {CHECKPOINT_DIR}  (val_loss={val_loss:.4f})\n")
+            else:
+                patience_counter += 1
+                tqdm.write(
+                    f"  ⏳  val_loss did not improve "
+                    f"({patience_counter}/{PATIENCE} patience)\n"
+                )
+                if patience_counter >= PATIENCE:
+                    tqdm.write(
+                        f"  🛑  Early stopping triggered after {epoch+1} epochs "
+                        f"(best val_loss={best_val_loss:.4f})\n"
+                    )
+                    break
